@@ -26,6 +26,19 @@ echo "Waiting for Kyverno to be ready..."
 kubectl wait deployment kyverno-admission-controller --for condition=Available --timeout=120s -n kyverno
 kubectl wait deployment kyverno-background-controller --for condition=Available --timeout=120s -n kyverno
 
+echo -ne "\n=== Launching KIND Cloud Provider for Load Balancer feature...\n"
+if docker compose ps 2>/dev/null >&2 ;then
+  CMD="docker compose"
+elif docker-compose ps 2>/dev/null >&2 ;then
+  CMD="docker-compose"
+else
+  echo "Please install docker compose"
+  exit 1
+fi
+cd $(dirname $(realpath $0))
+$CMD up -d
+echo
+
 echo "=== Setup complete! ==="
 echo "Nodes: $(kubectl get nodes --no-headers | wc -l)"
 echo "Node zones:"

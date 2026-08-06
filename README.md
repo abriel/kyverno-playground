@@ -27,6 +27,7 @@ Run the provided setup script to create a multi-node cluster with Kyverno:
 This will:
 1. Create a 3-node kind cluster (1 control plane, 2 workers)
 2. Install Kyverno with default configuration
+3. Install Load Balancer for Ingress
 
 ## Node Zones
 
