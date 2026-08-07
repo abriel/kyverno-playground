@@ -7,11 +7,11 @@ metadata:
     policies.kyverno.io/category: Pod Utilities
     policies.kyverno.io/severity: medium
     policies.kyverno.io/description: >-
-      This policy mutates ReplicaSet and Deployment resources to add a podAntiAffinity
-      rule that spreads pods across different zones based on the "zone" label.
+      This policy mutates ReplicaSet and Deployment resources to add a PodTopologySpread
+      constraint that spreads pods across different zones based on the "zone" label.
 spec:
   rules:
-    - name: add-anti-affinity-rule
+    - name: add-topology-spread-constraint
       match:
         any:
           - resources:
@@ -23,11 +23,10 @@ spec:
           spec:
             template:
               spec:
-                affinity:
-                  podAntiAffinity:
-                    preferredDuringSchedulingIgnoredDuringExecution:
-                      - weight: 100
-                        podAffinityTerm:
-                          labelSelector:
-                            matchLabels: "{{ request.object.spec.selector.matchLabels }}"
-                          topologyKey: zone
+                topologySpreadConstraints:
+                  - topologyKey: zone
+                    maxSkew: 1
+                    whenUnsatisfiable: DoNotSchedule
+                    labelSelector: "{{ request.object.spec.selector }}"
+
+# Ref: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
