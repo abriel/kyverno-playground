@@ -1,0 +1,33 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: spread-pods-across-zones
+  annotations:
+    policies.kyverno.io/title: Spread Pods Across Zones
+    policies.kyverno.io/category: Pod Utilities
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      This policy mutates ReplicaSet and Deployment resources to add a podAntiAffinity
+      rule that spreads pods across different zones based on the "zone" label.
+spec:
+  rules:
+    - name: add-anti-affinity-rule
+      match:
+        any:
+          - resources:
+              kinds:
+                - ReplicaSet
+                - Deployment
+      mutate:
+        patchStrategicMerge:
+          spec:
+            template:
+              spec:
+                affinity:
+                  podAntiAffinity:
+                    preferredDuringSchedulingIgnoredDuringExecution:
+                      - weight: 100
+                        podAffinityTerm:
+                          labelSelector:
+                            matchLabels: "{{ request.object.spec.selector.matchLabels }}"
+                          topologyKey: zone
