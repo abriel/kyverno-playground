@@ -4,6 +4,7 @@
 
 ### Prerequisites
 - Docker (version 20.10+ recommended)
+- Docker compose plugin or docker-compose cli tool
 - asdf (0.18+) (https://asdf-vm.com/)
 
 Expecting to have `$HOME/.asdf/shims` in your $PATH environment variable.
@@ -29,7 +30,7 @@ This will:
 2. Install Kyverno with default configuration
 3. Install Load Balancer for Ingress
 
-## Node Zones
+### Node Zones
 
 The cluster is configured with labeled worker nodes:
 - Worker node 1: `zone=a`
@@ -40,12 +41,19 @@ Verify zones:
 kubectl get nodes -L zone
 ```
 
-## Kyverno Policies
+## Tear down / Clean up
+
+Just run the teardown script:
+```bash
+./teardown.sh
+```
+
+# Kyverno Policies
 
 ### Mutate Replicas
 
 This policy makes sure that number of pods in a Deployment or ReplicaSet (if used directly) is at least 3.
-However, we leave an ability to scale in (reduce) the amount of pods later with the `kubectl scale` command (as intentional operation).
+However, we leave an ability to scale in (reduce) amount of pods later with the `kubectl scale` command (as intentional operation).
 
 **Testing Notes**
 
@@ -153,3 +161,85 @@ mycluster1-worker6         Ready    <none>          3h3m   v1.35.5   b
 
 ```
 
+# Notes
+
+### Trust
+It seems we trust our Dev team so much so we allow them to deploy on Production clusters on their own whatever they want.
+Zone awarness and high availability usually is OFF on Dev clusters to save costs.
+If the Task is about to enforce high availability, I assume we are speaking about Production clusters.
+
+### Validating vs. Mutating policy
+If our goal is to enforce HA and don't disturb developers ("they don’t want to deal with AWS related stuff" (c)), 
+we choose Mutation policy type.
+Therefore we are going to inject necessary for HA attributes into Deployment / ReplicaSet specs, such as `replicas`.
+Worth to mention, this method might not be good with ArgoCD-like tools as a drift in manifests will be detected constantly.
+
+### Software delivery pipeline
+ As best practice for Production environment I may suggest the following design concepts:
+- developers don't have access to Kube clusters
+- we have one common Helm chart which is suitable for our applications. Necessary features can be enabled via Values:
+whether we want an external endpoint, or a cache layer as dependency, or etc...
+- Helm chart would have production-ready configuration such as replica count and zone anti-affinity, 
+explicitly, without monkey patching on Kyverno level.
+- With common Helm chart would be easier to manage HPA configurations.
+- Software delivery must include QA phase: Dev -> QA -> Test (Stage) -> Prod.
+- `image` and `tag` change during a release to be done with an approval from QA team.
+- ArgoCD-like tools should be used to simplify observability and rollback in an emergency case (e.g. missed bug).
+
+### Note about scale subresource
+During apply the kyverno-policies/mutate-replicas.yaml policy, we notice the warning:
+```
+Warning: You are matching on replicas but not including the scale subresource in the policy.
+```
+
+If developer would like to reduce the number of replicas (e.g. kubectl scale --replicas=2 deployment/myapp4)
+he would do that intentionally and that is not the default "don't want to deal" behavior.
+In this case we should respect the developer assuming he has a reason.
+Thus, not including the scale subresource in the policy is by design.
+
+### About StatefulSets
+StatefulSets are common for stateful workloads such as databases and message queues;
+therefore they have different scheduling semantics - we often want pods on specific nodes (e.g. due to persistent volume locality).
+We could add an exclusion block, for example
+```
+  exclude:
+    any:
+    - resources:
+        kinds:
+        - StatefulSet
+```
+but since we use "match.any.resources.kinds", using "exclude" is technical rudiment.
+
+We cannot blindly increase number of pods for database or MQ workloads - 
+that should be well controlled, therefore we don't do monkey patching for StatefulSets.
+
+### Hotspots
+Our test scenario with 1 node in zone "a" and 5 in zone "b" creates hotspot on individual node (overload):
+scheduling 6 pods, the policy makes them spread: 3 pods in zone "a" on only 1 node (!) and 3 pods in zone "b" on remaining nodes.
+In real world, it is Platform team responsibility to have good number of nodes in each availability zone,
+and we can assume there will be quite good node distibution.
+
+If we add additional "topologyKey: kubernetes.io/hostname" to the policy
+(which is good for real Production environment, but not for our show case),
+with the uneven node configuration (1-5) we are limited with 3 pods.
+4th pod fail to be scheduled: 
+```
+0/7 nodes are available: 1 node(s) had untolerated taint(s), 6 node(s) 
+didn't match pod topology spread constraints. no new claims to deallocate, preemption: 0/7 nodes are available: 
+1 Preemption is not helpful for scheduling, 6 No preemption victims found for incoming pod.
+```
+
+### Kyverno blast radius
+System namespaces are excluded from Kyverno AdmissionReview process (by default, not so secure for real Production).
+See: 
+```bash
+kubectl get configmap -n kyverno kyverno -o yaml
+```
+But that gives us ability do not worry about system namespaces on the policy level.
+
+### KIND cloud provider
+The `cloud-provider-kind` (https://github.com/kubernetes-sigs/cloud-provider-kind)
+that we run to have features like Load Balancer which is required for Ingress - 
+it is actually not needed for our test scenarios.
+
+I decided to leave it just in case if this solution would be found useful as PoC for local development.
